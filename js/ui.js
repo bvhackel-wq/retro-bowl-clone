@@ -207,6 +207,7 @@
     const hub = $('#hub'); hub.innerHTML = '';
     const order = rosterOrder();
     hub.append(backBar(`Roster ${S.players.length}/${GP.rosterMax(S)}`, renderHub));
+    hub.append(capBox());
     const grid = (list) => h('div', { class: 'pcards' }, ...list.map(([e, i]) => playerCard(e, i)));
     const idx = order.map((e, i) => [e, i]);
     const avg = (side) => { const st = order.filter((e) => e.side === side); return Math.round(st.reduce((a, e) => a + e.r.ovr, 0) / st.length); };
@@ -216,6 +217,7 @@
     const bench = idx.filter(([e]) => e.starter === false && e.side !== 'S');
     hub.append(h('h2', null, 'Bench'), bench.length ? grid(bench) : h('div', { class: 'card dim' }, 'Nobody on the bench yet.'));
     if (idx.some(([e]) => e.unit)) hub.append(h('h2', null, 'Units'), grid(idx.filter(([e]) => e.unit)));
+    hub.append(contractsSection());
     show('hub');
   }
 
@@ -300,7 +302,7 @@
     // over the cap or the roster limit: no games (or new season) until it's fixed
     const stop = GP.blocked(S);
     const stopCard = () => h('div', { class: 'card blocked' }, h('b', null, 'Get compliant to play on'), h('div', { class: 'dim' }, stop.text),
-      h('div', { class: 'tabs' }, h('button', { class: 'btn small', onclick: renderCap }, 'Salary cap'), h('button', { class: 'btn small ghost', onclick: renderRoster }, 'Roster'),
+      h('div', { class: 'tabs' }, h('button', { class: 'btn small', onclick: renderRoster }, 'Roster'),
         GP.tradeStatus(S).open ? h('button', { class: 'btn small ghost', onclick: () => renderTrade() }, 'Trades') : null));
     // next game / bye / offseason on the left, your team on the right (side by side in landscape)
     const L = h('div', { class: 'hub-col' }), Rt = h('div', { class: 'hub-col' });
@@ -349,12 +351,11 @@
     const tile = (title, line, fn, opts) => h('button', { class: 'tile' + (opts && opts.off ? ' off' : ''), disabled: !!(opts && opts.off), onclick: fn },
       h('div', { class: 'tt px' }, title), h('div', { class: 'tl dim' }, line), h('span', { class: 'go' }, '›'));
     Rt.append(h('h2', null, 'Your team'), h('div', { class: 'tiles' },
-      tile('Roster', `${S.players.length}/${GP.rosterMax(S)} players · starters avg ${avgStars}★` + (holes ? ` · ${holes} empty spot${holes > 1 ? 's' : ''}` : ''), renderRoster),
+      tile('Roster', `${S.players.length}/${GP.rosterMax(S)} players · ${GP.money(GP.payroll(S))} of ${GP.money(GP.cap(S))} cap · starters avg ${avgStars}★` + (holes ? ` · ${holes} empty spot${holes > 1 ? 's' : ''}` : ''), renderRoster),
       tile('Standings', `${['1st', '2nd', '3rd', '4th'][place - 1] || ''} in the ${GP.CONFS[me.conf]} ${GP.DIVS[me.div]}`, renderStandings),
       tile('Coaching staff', `OC ${starText(S.staff.OC.stars)} · DC ${starText(S.staff.DC.stars)}`, renderStaff),
       tile('Trades', ts.note, () => renderTrade(), { off: !ts.open }),
       S.phase === 'offseason' ? tile('Draft', S.draft && !S.draft.done ? 'On the clock soon' : 'Review the picks', renderDraft) : null,
-      tile('Salary cap', `${GP.money(GP.payroll(S))} of ${GP.money(GP.cap(S))}` + (S.players.some((p) => GP.expiring(S, p)) ? ` · ${S.players.filter((p) => GP.expiring(S, p)).length} expiring` : ''), renderCap),
       tile('Free agents', `${GP.freeAgents(S).length} available · new ones every 4 weeks`, renderFA),
       tile('Facilities', `${GP.FACILITIES.length} facilities · levels ${GP.FACILITIES.map(([k]) => GP.facLevel(S, k)).join('/')}`, renderFacilities),
       tile('Settings', `${GP.DIFFICULTY[S.difficulty || 'normal']} · ${S.qlen || 2}-minute quarters`, renderSettings)));
@@ -485,30 +486,29 @@
     }
     return box;
   }
-  // ---------- the salary cap ----------
-  function renderCap() {
-    const hub = $('#hub'); hub.innerHTML = '';
-    hub.append(backBar('Salary cap', renderHub));
+  // ---------- the salary cap: a summary box and the contracts, shown on the roster screen ----------
+  function capBox() {
     const cap = GP.cap(S), pay = GP.payroll(S), dead = (S.dead || {})[GP.capYear(S)] || 0, over = pay > cap;
-    hub.append(h('div', { class: 'card capbox' },
+    return h('div', { class: 'card capbox' },
       h('div', { class: 'tr-head' }, h('b', null, `${S.phase === 'offseason' ? 'Next season' : 'This season'}: ${GP.money(pay)} of ${GP.money(cap)}`),
         h('span', { class: 'px', style: `color:${over ? 'var(--bad)' : 'var(--good)'}` }, over ? `${GP.money(pay - cap)} OVER` : `${GP.money(cap - pay)} ROOM`)),
       h('div', { class: 'bar capbar' }, h('i', { style: `width:${Math.min(100, (pay / cap) * 100)}%;background:${over ? 'var(--bad)' : 'var(--accent)'}` })),
       h('div', { class: 'dim' }, (dead ? `Includes ${GP.money(dead)} of dead money from released players. ` : '')
         + 'The cap grows 7% a season, like the NFL\'s, and so do players\' asking prices. Signing, trading, drafting and re-signing must fit under it.'
         + (S.phase === 'offseason' ? ' Expiring deals are off the books until you re-sign them.' : '')
-        + (over ? ' You are over the cap: release or trade someone before you can add anyone.' : ''))));
+        + (over ? ' You are over the cap: release or trade someone before you can add anyone.' : '')));
+  }
+  // the contracts: expiring deals first (to re-sign), then every salary, biggest first
+  function contractsSection() {
+    const frag = document.createDocumentFragment();
     const list = S.players.filter((p) => p.contract).sort((a, b) => b.contract.sal - a.contract.sal);
     const exp = list.filter((p) => GP.expiring(S, p));
     const row = (p) => h('div', { class: 'caprow' + (GP.expiring(S, p) ? ' exp' : '') },
       h('span', { class: 'px cappos' }, p.pos), h('span', { class: 'capnm' }, p.name, h('small', { class: 'dim' }, ` · ${p.ovr} ovr · age ${p.age}`)),
       h('b', null, GP.money(p.contract.sal)), h('span', { class: 'dim capyr' }, GP.expiring(S, p) ? 'expiring' : `${GP.yearsLeft(S, p)} yrs`));
-    if (exp.length) {
-      hub.append(h('h2', null, `Expiring · ${exp.length}`));
-      hub.append(h('div', { class: 'capexp' }, ...exp.map((p) => h('div', { class: 'card' }, row(p), contractBox(p, renderCap)))));
-    }
-    hub.append(h('h2', null, 'Contracts'), h('div', { class: 'card' }, ...list.map(row)));
-    show('hub');
+    if (exp.length) frag.append(h('h2', null, `Expiring · ${exp.length}`), h('div', { class: 'capexp' }, ...exp.map((p) => h('div', { class: 'card' }, row(p), contractBox(p, renderRoster)))));
+    frag.append(h('h2', null, 'Contracts'), h('div', { class: 'card' }, ...list.map(row)));
+    return frag;
   }
 
   // ---------- trades ----------
